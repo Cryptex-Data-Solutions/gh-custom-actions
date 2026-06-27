@@ -1,0 +1,56 @@
+name: 'Deploy version poll'
+description: 'Poll a URL until it reports the expected version (in the body or a header), or fail on timeout. Gates Fargate/ECS deploys.'
+author: 'Cryptex Data Solutions'
+
+inputs:
+  url:
+    description: 'Endpoint to poll, e.g. https://service.example.com/version'
+    required: true
+  check_type:
+    description: 'Where to read the version: "body" or "header"'
+    required: false
+    default: 'body'
+  check_value:
+    description: 'body: JSON key (dot-path, e.g. "version" or "data.version") or a regex. header: the header name (e.g. x-version-num).'
+    required: true
+  expected_version:
+    description: 'Version string to wait for, e.g. 1.4.2'
+    required: true
+  interval:
+    description: 'Seconds between polls'
+    required: false
+    default: '10'
+  timeout:
+    description: 'Max seconds before failing'
+    required: false
+    default: '300'
+  consecutive:
+    description: 'Required consecutive matches before success (rolling-deploy guard)'
+    required: false
+    default: '1'
+
+outputs:
+  matched:
+    description: '"true" if the expected version was seen within the timeout'
+    value: ${{ steps.poll.outputs.matched }}
+  observed_version:
+    description: 'The last version observed'
+    value: ${{ steps.poll.outputs.observed_version }}
+  elapsed:
+    description: 'Seconds elapsed'
+    value: ${{ steps.poll.outputs.elapsed }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: poll
+      shell: bash
+      env:
+        URL: ${{ inputs.url }}
+        CHECK_TYPE: ${{ inputs.check_type }}
+        CHECK_VALUE: ${{ inputs.check_value }}
+        EXPECTED_VERSION: ${{ inputs.expected_version }}
+        INTERVAL: ${{ inputs.interval }}
+        TIMEOUT: ${{ inputs.timeout }}
+        CONSECUTIVE: ${{ inputs.consecutive }}
+      run: node ${{ github.action_path }}/poll.mjs

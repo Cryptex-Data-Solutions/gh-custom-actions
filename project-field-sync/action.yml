@@ -1,0 +1,33 @@
+name: 'Project field sync from labels'
+description: 'Set a Projects v2 single-select field from a label prefix (e.g. client:* -> Client). Adds the issue to the project if needed.'
+author: 'Cryptex Data Solutions'
+
+inputs:
+  project-url:
+    description: 'Project v2 URL, e.g. https://github.com/orgs/Cryptex-Data-Solutions/projects/6'
+    required: true
+  label-prefix:
+    description: 'Label prefix to read, e.g. "client:"'
+    required: true
+  field-name:
+    description: 'Single-select field to write, e.g. "Client"'
+    required: true
+  token:
+    description: 'PAT or GitHub App token with project (write) scope. The default GITHUB_TOKEN cannot write org Projects v2.'
+    required: true
+  mode:
+    description: '"event" (sync the issue from the triggering event) or "reconcile" (sweep every item — use on a cron)'
+    required: false
+    default: 'event'
+
+runs:
+  using: 'composite'
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PROJECT_URL: ${{ inputs.project-url }}
+        LABEL_PREFIX: ${{ inputs.label-prefix }}
+        FIELD_NAME: ${{ inputs.field-name }}
+        SYNC_MODE: ${{ inputs.mode }}
+      run: node ${{ github.action_path }}/sync.mjs
