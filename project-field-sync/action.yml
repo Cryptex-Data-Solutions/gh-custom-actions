@@ -1,16 +1,16 @@
 name: 'Project field sync from labels'
-description: 'Set a Projects v2 single-select field from a label prefix (e.g. client:* -> Client). Adds the issue to the project if needed.'
+description: 'Set a Projects v2 single-select field from a label prefix (e.g. area:* -> Area). Adds the issue to the project if needed.'
 author: 'Cryptex Data Solutions'
 
 inputs:
   project-url:
-    description: 'Project v2 URL, e.g. https://github.com/orgs/Cryptex-Data-Solutions/projects/6'
+    description: 'Project v2 URL, e.g. https://github.com/orgs/ORG/projects/N'
     required: true
   label-prefix:
-    description: 'Label prefix to read, e.g. "client:"'
+    description: 'Label prefix to read, e.g. "area:"'
     required: true
   field-name:
-    description: 'Single-select field to write, e.g. "Client"'
+    description: 'Single-select field to write, e.g. "Area"'
     required: true
   token:
     description: 'PAT or GitHub App token with project (write) scope. The default GITHUB_TOKEN cannot write org Projects v2.'

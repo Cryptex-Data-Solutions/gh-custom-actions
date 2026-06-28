@@ -1,0 +1,41 @@
+name: 'Better add to project'
+description: 'Drop-in replacement for actions/add-to-project — same inputs (project-url, github-token, labeled, label-operator) and itemId output, but idempotent: already-on-the-board is success, so it runs on every event with no if-guard or concurrency group.'
+author: 'Cryptex Data Solutions'
+
+inputs:
+  project-url:
+    description: 'URL of the Projects v2 board, e.g. https://github.com/orgs/ORG/projects/N (orgs or users)'
+    required: true
+  github-token:
+    description: 'PAT or GitHub App token with project (write) scope. The default GITHUB_TOKEN cannot write org Projects v2.'
+    required: true
+  labeled:
+    description: 'Comma-separated labels; only add the issue/PR if it matches (see label-operator). Empty = add everything.'
+    required: false
+    default: ''
+  label-operator:
+    description: 'How to apply `labeled`: OR (has any), AND (has all), or NOT (has none). Default OR.'
+    required: false
+    default: 'OR'
+  content-id:
+    description: 'Extension over the official action: explicit node ID of the issue/PR to add. Defaults to the triggering event item.'
+    required: false
+    default: ''
+
+outputs:
+  itemId:
+    description: 'The project item node ID (newly added or already existing).'
+    value: ${{ steps.add.outputs.itemId }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: add
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PROJECT_URL: ${{ inputs.project-url }}
+        LABELED: ${{ inputs.labeled }}
+        LABEL_OPERATOR: ${{ inputs.label-operator }}
+        CONTENT_ID: ${{ inputs.content-id }}
+      run: node ${{ github.action_path }}/add.mjs

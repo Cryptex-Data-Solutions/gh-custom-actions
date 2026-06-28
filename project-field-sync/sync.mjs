@@ -1,5 +1,5 @@
 // project-field-sync — set a Projects v2 single-select field from a label prefix.
-// Generic: label "client:anupa-ramnarain" + field "Client" -> Client = "Anupa Ramnarain".
+// Generic: label "area:back-end" + field "Area" -> Area = "Back End".
 //
 // Modes (SYNC_MODE):
 //   event     - sync the single issue from the triggering event payload
@@ -10,8 +10,8 @@
 //   GH_TOKEN, PROJECT_URL, LABEL_PREFIX, FIELD_NAME, SYNC_MODE, GITHUB_EVENT_PATH
 //
 // Matching: the label suffix is matched to a field option by normalising both
-// (lowercase, strip non-alphanumerics) — "anupa-ramnarain" == "Anupa Ramnarain",
-// "kpmed-core" == "Kpmed/Core". A label with no matching option is left alone.
+// (lowercase, strip non-alphanumerics) — "back-end" == "Back End",
+// "core-api" == "Core/API". A label with no matching option is left alone.
 
 import fs from 'node:fs';
 
@@ -33,7 +33,7 @@ async function gql(query, variables) {
   return json.data;
 }
 
-// https://github.com/orgs/ORG/projects/6  or  /users/USER/projects/6
+// https://github.com/orgs/ORG/projects/N  or  /users/USER/projects/N
 function parseProjectUrl(u) {
   const m = u.match(/github\.com\/(orgs|users)\/([^/]+)\/projects\/(\d+)/);
   if (!m) throw new Error(`Bad project-url: ${u}`);
