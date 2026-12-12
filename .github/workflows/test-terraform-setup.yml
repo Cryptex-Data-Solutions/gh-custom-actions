@@ -1,0 +1,121 @@
+name: Test terraform-setup
+
+on:
+  pull_request:
+    paths:
+      - 'terraform-setup/**'
+      - '.github/workflows/test-terraform-setup.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.list.outputs.versions }}
+      highest: ${{ steps.list.outputs.highest }}
+      has_versions: ${{ steps.list.outputs.has_versions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: List committed versions
+        id: list
+        run: |
+          set -euo pipefail
+          versions=()
+          for f in terraform-setup/checksums/terraform_*_SHA256SUMS; do
+            [[ -e "$f" ]] || continue
+            v="${f##*/terraform_}"
+            v="${v%_SHA256SUMS}"
+            versions+=("$v")
+          done
+          if [[ ${#versions[@]} -eq 0 ]]; then
+            echo "No committed checksums; positive jobs will be skipped."
+            echo "versions=[]" >> "$GITHUB_OUTPUT"
+            echo "highest=" >> "$GITHUB_OUTPUT"
+            echo "has_versions=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sorted="$(printf '%s\n' "${versions[@]}" | sort -V)"
+          highest="$(printf '%s\n' "$sorted" | tail -n 1)"
+          json="$(printf '%s\n' "$sorted" | jq -R . | jq -sc .)"
+          echo "versions=${json}"
+          echo "highest=${highest}"
+          echo "versions=${json}" >> "$GITHUB_OUTPUT"
+          echo "highest=${highest}" >> "$GITHUB_OUTPUT"
+          echo "has_versions=true" >> "$GITHUB_OUTPUT"
+
+  positive:
+    needs: discover
+    if: needs.discover.outputs.has_versions == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.discover.outputs.versions) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./terraform-setup
+        with:
+          version: ${{ matrix.version }}
+      - name: terraform version from PATH
+        env:
+          WANT: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          first="$(terraform version | head -n 1)"
+          echo "$first"
+          [[ "$first" == "Terraform v${WANT}" ]]
+
+  platforms:
+    needs: discover
+    if: needs.discover.outputs.has_versions == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./terraform-setup
+        with:
+          version: ${{ needs.discover.outputs.highest }}
+      - name: terraform version from PATH
+        env:
+          WANT: ${{ needs.discover.outputs.highest }}
+        run: |
+          set -euo pipefail
+          first="$(terraform version | head -n 1)"
+          echo "$first"
+          [[ "$first" == "Terraform v${WANT}" ]]
+
+  negative:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        case:
+          - name: no checksums file
+            version: '0.0.1'
+          - name: empty version
+            version: ''
+          - name: latest
+            version: 'latest'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run action (must fail) - ${{ matrix.case.name }}
+        id: tf
+        continue-on-error: true
+        uses: ./terraform-setup
+        with:
+          version: ${{ matrix.case.version }}
+      - name: Assert the action failed
+        env:
+          OUTCOME: ${{ steps.tf.outcome }}
+          CASE: ${{ matrix.case.name }}
+        run: |
+          echo "action outcome: ${OUTCOME}"
+          if [[ "$OUTCOME" != "failure" ]]; then
+            echo "::error::Expected the action to fail for '${CASE}' but outcome was '${OUTCOME}'."
+            exit 1
+          fi
