@@ -1,0 +1,47 @@
+name: Release
+
+# Tags HEAD of main with the next vX.Y.Z (from the conventional-commit squash
+# title) and moves the floating major tag vX. Logic lives in
+# .github/scripts/release-tag.sh (run it locally with --dry-run).
+#
+# PREREQUISITE: the tag ruleset 'protect-version-tags' restricts refs/tags/v*
+# to Admins; the default GITHUB_TOKEN cannot create tags there. See RELEASING.md.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump (auto reads the HEAD commit message)'
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Tag release
+        env:
+          BUMP: ${{ inputs.bump || 'auto' }}
+        run: |
+          set -euo pipefail
+          echo "Requested bump: $BUMP"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          .github/scripts/release-tag.sh --bump "$BUMP"

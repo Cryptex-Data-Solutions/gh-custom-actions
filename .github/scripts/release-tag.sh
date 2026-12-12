@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+#
+# release-tag.sh - tag HEAD with the next vX.Y.Z and move the floating vX tag.
+#
+# Usage: .github/scripts/release-tag.sh [--dry-run] [--bump auto|patch|minor|major] [--remote NAME]
+#
+#   --dry-run   print what would be tagged/pushed, change nothing (safe locally)
+#   --bump      auto (default) reads the HEAD commit message; anything else overrides it
+#   --remote    remote to push tags to (default: origin)
+#
+# Rules (auto mode, from the HEAD commit subject + body):
+#   "type!: ..." or a "BREAKING CHANGE:" footer -> major
+#   feat                                        -> minor
+#   fix, perf                                   -> patch
+#   anything else (chore, docs, ci, ...)        -> no release, exit 0
+#
+# Tags are lightweight (matches the existing v1.0.0, v1.1.0, v1.2.0 tags).
+# Needs full history and tags: checkout with fetch-depth: 0 and fetch-tags: true.
+
+set -euo pipefail
+
+DRY_RUN=false
+BUMP="auto"
+REMOTE="origin"
+
+log() { echo "release-tag: $*"; }
+die() { echo "release-tag: ERROR: $*" >&2; exit 1; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=true; shift ;;
+    --bump)    BUMP="${2:-}"; shift 2 ;;
+    --remote)  REMOTE="${2:-}"; shift 2 ;;
+    *)         die "unknown argument: $1" ;;
+  esac
+done
+
+case "$BUMP" in
+  auto|patch|minor|major) ;;
+  *) die "invalid bump '$BUMP' (expected auto|patch|minor|major)" ;;
+esac
+
+if [[ "$DRY_RUN" == "true" ]]; then
+  log "DRY RUN: nothing will be created or pushed"
+fi
+
+HEAD_SHA="$(git rev-parse HEAD)"
+HEAD_SHORT="$(git rev-parse --short HEAD)"
+log "HEAD is $HEAD_SHORT"
+
+# ---- 1. Idempotency: does HEAD already carry a vX.Y.Z tag? ----
+SEMVER_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+EXISTING_ON_HEAD="$(git tag --points-at HEAD | grep -E "$SEMVER_RE" || true)"
+if [[ -n "$EXISTING_ON_HEAD" ]]; then
+  log "HEAD $HEAD_SHORT already tagged $(echo "$EXISTING_ON_HEAD" | tr '\n' ' ')- nothing to do"
+  exit 0
+fi
+
+# ---- 2. Find the latest vX.Y.Z tag ----
+LATEST_TAG="$(git tag --list 'v*' | grep -E "$SEMVER_RE" | sort -V | tail -n 1 || true)"
+if [[ -z "$LATEST_TAG" ]]; then
+  LATEST_TAG="v0.0.0"
+  log "no existing vX.Y.Z tag found, starting from $LATEST_TAG"
+else
+  log "latest release tag is $LATEST_TAG"
+fi
+
+# ---- 3. Decide the bump ----
+SUBJECT="$(git log -1 --format=%s HEAD)"
+MESSAGE="$(git log -1 --format=%B HEAD)"
+log "HEAD subject: $SUBJECT"
+
+if [[ "$BUMP" == "auto" ]]; then
+  # Conventional commit subject: type(scope)!: description
+  CC_RE='^([a-zA-Z]+)(\([^)]*\))?(!)?:[[:space:]]'
+  BREAKING_FOOTER_RE='^BREAKING[ -]CHANGE:'
+  TYPE=""
+  BANG=""
+  if [[ "$SUBJECT" =~ $CC_RE ]]; then
+    TYPE="$(echo "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')"
+    BANG="${BASH_REMATCH[3]}"
+  fi
+
+  if [[ -n "$BANG" ]]; then
+    BUMP="major"
+    log "decision: major (subject has '!' after type '$TYPE')"
+  elif echo "$MESSAGE" | grep -Eq "$BREAKING_FOOTER_RE"; then
+    BUMP="major"
+    log "decision: major (message has a BREAKING CHANGE: footer)"
+  elif [[ "$TYPE" == "feat" ]]; then
+    BUMP="minor"
+    log "decision: minor (type is feat)"
+  elif [[ "$TYPE" == "fix" || "$TYPE" == "perf" ]]; then
+    BUMP="patch"
+    log "decision: patch (type is $TYPE)"
+  else
+    if [[ -z "$TYPE" ]]; then
+      log "decision: no release (subject is not a conventional commit)"
+    else
+      log "decision: no release (type '$TYPE' does not trigger a release)"
+    fi
+    exit 0
+  fi
+else
+  log "decision: $BUMP (manual override, commit message ignored)"
+fi
+
+# ---- 4. Compute the new version ----
+VERSION="${LATEST_TAG#v}"
+MAJOR="${VERSION%%.*}"
+REST="${VERSION#*.}"
+MINOR="${REST%%.*}"
+PATCH="${REST#*.}"
+
+case "$BUMP" in
+  major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+  minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+  patch) PATCH=$((PATCH + 1)) ;;
+esac
+
+NEW_TAG="v${MAJOR}.${MINOR}.${PATCH}"
+MAJOR_TAG="v${MAJOR}"
+log "next version: $LATEST_TAG -> $NEW_TAG (floating tag: $MAJOR_TAG)"
+
+if git rev-parse -q --verify "refs/tags/$NEW_TAG" >/dev/null; then
+  die "tag $NEW_TAG already exists but not on HEAD - refusing to move it"
+fi
+
+# ---- 5. Check the floating major tag is only ever moved forward ----
+OLD_MAJOR_SHA=""
+if git rev-parse -q --verify "refs/tags/$MAJOR_TAG" >/dev/null; then
+  OLD_MAJOR_SHA="$(git rev-parse "refs/tags/${MAJOR_TAG}^{commit}")"
+  if ! git merge-base --is-ancestor "$OLD_MAJOR_SHA" "$HEAD_SHA"; then
+    die "HEAD $HEAD_SHORT is not a descendant of $MAJOR_TAG (${OLD_MAJOR_SHA:0:7}); refusing to move $MAJOR_TAG backwards or sideways"
+  fi
+  log "$MAJOR_TAG currently at ${OLD_MAJOR_SHA:0:7}, HEAD is a descendant: will move it forward"
+else
+  log "$MAJOR_TAG does not exist yet: will create it at $HEAD_SHORT"
+fi
+
+# ---- 6. Dry run stops here ----
+if [[ "$DRY_RUN" == "true" ]]; then
+  log "DRY RUN: would create lightweight tag $NEW_TAG at $HEAD_SHORT and push it to $REMOTE"
+  log "DRY RUN: would move $MAJOR_TAG to $HEAD_SHORT with --force-with-lease=refs/tags/${MAJOR_TAG}:${OLD_MAJOR_SHA}"
+  exit 0
+fi
+
+# ---- 7. Create and publish the tags ----
+RULESET_HINT="The tag push was rejected. If the repo has the tag ruleset 'protect-version-tags' (refs/tags/v*, Admin role only), the default GITHUB_TOKEN cannot bypass it. Add the GitHub Actions integration as a bypass actor on that ruleset, or use a GitHub App token. See RELEASING.md."
+
+git tag "$NEW_TAG" "$HEAD_SHA"
+log "created local tag $NEW_TAG"
+
+log "pushing $NEW_TAG to $REMOTE"
+if ! git push "$REMOTE" "refs/tags/$NEW_TAG"; then
+  echo "::error title=Tag push rejected::$RULESET_HINT" >&2
+  die "$RULESET_HINT"
+fi
+
+git tag -f "$MAJOR_TAG" "$HEAD_SHA"
+log "moved local tag $MAJOR_TAG to $HEAD_SHORT"
+
+# Expected old value is empty when the tag does not exist: the lease then
+# means "only succeed if the remote tag is still absent".
+log "pushing $MAJOR_TAG to $REMOTE (lease expects '${OLD_MAJOR_SHA:-<absent>}')"
+if ! git push --force-with-lease="refs/tags/${MAJOR_TAG}:${OLD_MAJOR_SHA}" "$REMOTE" "refs/tags/$MAJOR_TAG"; then
+  echo "::error title=Major tag push rejected::$RULESET_HINT (or remote $MAJOR_TAG changed since checkout: re-run)" >&2
+  die "$NEW_TAG was pushed but $MAJOR_TAG was NOT moved. $RULESET_HINT (or remote $MAJOR_TAG changed since checkout: re-run)"
+fi
+
+log "done: $NEW_TAG and $MAJOR_TAG both at $HEAD_SHORT"
