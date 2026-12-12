@@ -28,7 +28,7 @@ They compose naturally — `git-commit-id` emits a `version_string`, you deploy 
 
 ## Versioning
 
-One repo, one set of tags: a tag like `@v1` covers **all actions at once** (the `uses:` ref is repo-wide). Advance the shared tag to release; pin consumers to a tag or a commit SHA. Independent per-action semver is not possible in a monorepo — each action is simply whatever is in its folder at the referenced ref.
+One repo, one set of tags: a tag like `@v1` covers **all actions at once** (the `uses:` ref is repo-wide). Advance the shared tag to release; pin consumers to a tag or a commit SHA. Independent per-action semver is not possible in a monorepo — each action is simply whatever is in its folder at the referenced ref. Tags are created automatically from the squash-commit title on merge to `main` — see [RELEASING.md](RELEASING.md). Pin `terraform-setup` by commit SHA; `@v1` is for convenience.
 
 ## Notes
 
