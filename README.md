@@ -10,6 +10,7 @@ A monorepo of reusable composite actions for **Cryptex-Data-Solutions**. Each ac
 | [`project-field-sync`](project-field-sync) | Set a Projects v2 single-select field from a `prefix:*` label (e.g. `area:*` → Area) | **yes** — PAT with `project` scope |
 | [`better-add-to-project`](better-add-to-project) | Add the triggering issue/PR to a Projects v2 board, idempotently | **yes** — PAT with `project` scope |
 | [`deploy-version-poll`](deploy-version-poll) | Poll a URL until it reports the expected version, or fail on timeout (deploy gate) | no |
+| [`terraform-setup`](terraform-setup) | Install Terraform, verified against a SHA256 checksum committed in this repo (pin by commit SHA) | no |
 
 ## Usage
 
@@ -20,13 +21,14 @@ uses: Cryptex-Data-Solutions/gh-custom-actions/git-commit-id@v1
 uses: Cryptex-Data-Solutions/gh-custom-actions/project-field-sync@v1
 uses: Cryptex-Data-Solutions/gh-custom-actions/better-add-to-project@v1
 uses: Cryptex-Data-Solutions/gh-custom-actions/deploy-version-poll@v1
+uses: Cryptex-Data-Solutions/gh-custom-actions/terraform-setup@<commit-sha>   # pin by SHA: this pins the committed hashes
 ```
 
 They compose naturally — `git-commit-id` emits a `version_string`, you deploy that build, then `deploy-version-poll` waits for that exact version to go live before the workflow proceeds.
 
 ## Versioning
 
-One repo, one set of tags: a tag like `@v1` covers **all four actions at once** (the `uses:` ref is repo-wide). Advance the shared tag to release; pin consumers to a tag or a commit SHA. Independent per-action semver is not possible in a monorepo — each action is simply whatever is in its folder at the referenced ref.
+One repo, one set of tags: a tag like `@v1` covers **all actions at once** (the `uses:` ref is repo-wide). Advance the shared tag to release; pin consumers to a tag or a commit SHA. Independent per-action semver is not possible in a monorepo — each action is simply whatever is in its folder at the referenced ref.
 
 ## Notes
 
