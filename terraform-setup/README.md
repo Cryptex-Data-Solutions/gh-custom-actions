@@ -51,7 +51,26 @@ Then commit the sums file and open a PR. Paste the script's summary block into t
 
 ## Trusted versions
 
-None yet — backfill pending.
+| Version | Released | Signature | Wayback (pre-incident) |
+|---|---|---|---|
+| 1.6.6 | 2023-12-13 | good | MATCH (20241113140618) |
+| 1.9.8 | 2024-10-16 | good | MATCH (20241101205307) |
+| 1.10.0 | 2024-11-27 | good | MATCH (20250628155546) |
+| 1.13.4 | 2025-10-15 | good | MATCH (20251101052255) |
+| 1.14.2 | 2025-12-11 | good | MATCH (20251213234120) |
+| 1.15.7 | 2026-06-24 | good | MATCH (20260716011621) |
+| 1.15.8 | 2026-07-08 | good | MATCH (20260809004144) |
+| 1.17.3 | 2026-12-02 | good | NO PRE-INCIDENT SNAPSHOT — see below |
+
+1.17.3 has no Wayback capture. Its linux and darwin amd64/arm64 hashes were instead matched against third-party records made before 2026-12-05, dated by GitHub-recorded times (not git commit dates):
+
+- MacPorts PR [macports/macports-ports#37427](https://github.com/macports/macports-ports/pull/37427), merged 2026-12-02 19:07Z: darwin amd64/arm64.
+- `cashapp/hermit-packages` commit `538c90bb7d5b`, check run 2026-12-03 02:46Z: linux amd64/arm64, darwin amd64/arm64.
+- `torumakabe/dotfiles` mise lockfile, commit `577098f0fd76`, check runs 2026-12-04 00:57Z: linux amd64/arm64, darwin arm64.
+
+HashiCorp's own Homebrew tap and the `hashicorp/terraform:1.17.3` Docker image (pushed 2026-12-02) also match, but come from the same CI as the release.
+
+If you need the strongest guarantee, 1.15.8 is the newest version with a Wayback match.
 
 <!-- Update this list when committing sums files. -->
 
