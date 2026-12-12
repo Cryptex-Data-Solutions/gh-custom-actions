@@ -1,0 +1,106 @@
+name: 'Terraform Setup (checksum-pinned)'
+description: 'Install Terraform, refusing any binary that does not match a SHA256 checksum committed in this repo'
+author: 'Bradley Goulding'
+inputs:
+  version:
+    description: 'Exact Terraform version, e.g. 1.13.4. Ranges, "latest" and empty values are rejected. A matching checksums/terraform_<version>_SHA256SUMS file must exist in this action.'
+    required: true
+runs:
+  using: "composite"
+  steps:
+    - name: Install Terraform (verified against committed checksum)
+      shell: bash
+      env:
+        # Inputs are passed via env, never interpolated into the script body.
+        TF_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+
+        # ---- 1. Validate version -------------------------------------------
+        echo "Step 1/6: validating version input"
+        if [[ ! "$TF_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::Invalid version '${TF_VERSION}'. Expected an exact version like 1.13.4 (no ranges, no 'latest', not empty)."
+          exit 1
+        fi
+        echo "version: ${TF_VERSION}"
+
+        # ---- 2. Map runner OS / arch ---------------------------------------
+        echo "Step 2/6: mapping runner platform"
+        case "${RUNNER_OS:-}" in
+          Linux) tf_os="linux" ;;
+          macOS) tf_os="darwin" ;;
+          *)
+            echo "::error::Unsupported RUNNER_OS '${RUNNER_OS:-}'. Supported: Linux, macOS."
+            exit 1
+            ;;
+        esac
+        case "${RUNNER_ARCH:-}" in
+          X64) tf_arch="amd64" ;;
+          ARM64) tf_arch="arm64" ;;
+          *)
+            echo "::error::Unsupported RUNNER_ARCH '${RUNNER_ARCH:-}'. Supported: X64, ARM64."
+            exit 1
+            ;;
+        esac
+        echo "platform: ${tf_os}_${tf_arch}"
+
+        # ---- 3. Locate committed checksums (fail closed) -------------------
+        echo "Step 3/6: locating committed checksums"
+        sums_file="${GITHUB_ACTION_PATH}/checksums/terraform_${TF_VERSION}_SHA256SUMS"
+        if [[ ! -f "$sums_file" ]]; then
+          echo "::error::No trusted checksums for Terraform ${TF_VERSION}: missing checksums/terraform_${TF_VERSION}_SHA256SUMS in this action. Refusing to install. See the 'Add a version' section of terraform-setup/README.md."
+          exit 1
+        fi
+        echo "using ${sums_file}"
+
+        # ---- 4. Download ---------------------------------------------------
+        echo "Step 4/6: downloading"
+        zip_name="terraform_${TF_VERSION}_${tf_os}_${tf_arch}.zip"
+        zip_url="https://releases.hashicorp.com/terraform/${TF_VERSION}/${zip_name}"
+        zip_path="${RUNNER_TEMP}/${zip_name}"
+        echo "GET ${zip_url}"
+        curl -fsSL -o "$zip_path" "$zip_url"
+
+        # ---- 5. Verify BEFORE unzipping ------------------------------------
+        echo "Step 5/6: verifying SHA256 against committed checksums"
+        # Exact match on the filename field (not a regex/substring match).
+        expected_line="$(awk -v f="$zip_name" '$2 == f' "$sums_file")"
+        if [[ -z "$expected_line" ]]; then
+          echo "::error::${zip_name} is not listed in checksums/terraform_${TF_VERSION}_SHA256SUMS. Refusing to install."
+          exit 1
+        fi
+        if [[ "$(printf '%s\n' "$expected_line" | wc -l)" -ne 1 ]]; then
+          echo "::error::${zip_name} is listed more than once in the checksums file. Refusing to install."
+          exit 1
+        fi
+        echo "expected: ${expected_line}"
+        if command -v sha256sum >/dev/null 2>&1; then
+          echo "checksum tool: sha256sum"
+          verify_cmd=(sha256sum -c -)
+        elif command -v shasum >/dev/null 2>&1; then
+          echo "checksum tool: shasum -a 256"
+          verify_cmd=(shasum -a 256 -c -)
+        else
+          echo "::error::Neither sha256sum nor shasum found on this runner."
+          exit 1
+        fi
+        if ! (cd "$RUNNER_TEMP" && printf '%s\n' "$expected_line" | "${verify_cmd[@]}"); then
+          echo "::error::SHA256 MISMATCH for ${zip_name}. The downloaded file does not match the committed checksum. Refusing to install."
+          exit 1
+        fi
+        echo "checksum OK"
+
+        # ---- 6. Install ----------------------------------------------------
+        echo "Step 6/6: installing"
+        install_dir="${RUNNER_TEMP}/terraform-${TF_VERSION}"
+        mkdir -p "$install_dir"
+        unzip -o -q "$zip_path" -d "$install_dir"
+        echo "$install_dir" >> "$GITHUB_PATH"
+
+        actual_first_line="$("${install_dir}/terraform" version | head -n 1)"
+        expected_first_line="Terraform v${TF_VERSION}"
+        if [[ "$actual_first_line" != "$expected_first_line" ]]; then
+          echo "::error::Installed binary reports '${actual_first_line}', expected '${expected_first_line}'."
+          exit 1
+        fi
+        echo "Installed ${actual_first_line} at ${install_dir}"
