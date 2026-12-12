@@ -1,0 +1,52 @@
+name: 'ECS rollout wait'
+description: 'After terraform apply updates an ECS Fargate service, watch the rolling deployment until it completes, fails, rolls back or times out. Read-only; prints stop reasons and service events on failure.'
+author: 'Cryptex Data Solutions'
+
+inputs:
+  cluster:
+    description: 'ECS cluster name or ARN'
+    required: true
+  service:
+    description: 'ECS service name or ARN'
+    required: true
+  task-definition:
+    description: 'Full task definition ARN including the revision, e.g. arn:aws:ecs:<region>:<account>:task-definition/<family>:<revision> (typically from terraform output -raw ...)'
+    required: true
+  timeout:
+    description: 'Max seconds to wait before failing with result=timeout'
+    required: false
+    default: '300'
+  interval:
+    description: 'Seconds between polls'
+    required: false
+    default: '10'
+  region:
+    description: 'AWS region. Defaults to the AWS CLI default / environment. If set, must match the region in the task-definition ARN.'
+    required: false
+    default: ''
+
+outputs:
+  result:
+    description: 'completed | failed | rolled_back | timeout (empty if an AWS API call failed or inputs were invalid)'
+    value: ${{ steps.wait.outputs.result }}
+  deployment-id:
+    description: 'ECS deployment id (e.g. ecs-svc/123...) of the deployment for the given task definition, if it was seen'
+    value: ${{ steps.wait.outputs.deployment-id }}
+  elapsed:
+    description: 'Seconds elapsed'
+    value: ${{ steps.wait.outputs.elapsed }}
+
+runs:
+  using: 'composite'
+  steps:
+    - id: wait
+      shell: bash
+      env:
+        # Inputs are passed via env, never interpolated into the script body.
+        CLUSTER: ${{ inputs.cluster }}
+        SERVICE: ${{ inputs.service }}
+        TASK_DEFINITION: ${{ inputs.task-definition }}
+        TIMEOUT: ${{ inputs.timeout }}
+        INTERVAL: ${{ inputs.interval }}
+        REGION: ${{ inputs.region }}
+      run: bash "${GITHUB_ACTION_PATH}/wait.sh"
