@@ -13,7 +13,7 @@ Every change lands on `main` as one squash-merge commit whose title is a convent
 | `fix`, `perf` | patch (`v1.2.0` -> `v1.2.1`) |
 | anything else (`chore`, `docs`, `ci`, `test`, `refactor`, `style`, `build`, `revert`, non-conventional) | no release |
 
-When it releases, it creates a lightweight `vX.Y.Z` tag on HEAD, pushes it, then moves the floating major tag `vX` to HEAD (creating it if absent). It never moves `vX` backwards: if HEAD is not a descendant of the current `vX` target, it fails. If HEAD already has a `vX.Y.Z` tag it does nothing. No GitHub Release is created.
+When it releases, it creates a lightweight `vX.Y.Z` tag on HEAD, pushes it, then moves the floating major tag `vX` to HEAD (creating it if absent). It never moves `vX` backwards: if HEAD is not a descendant of the current `vX` target, it fails. If HEAD already has a `vX.Y.Z` tag it creates no new version, but it still checks `vX`: a missing or lagging `vX` is created or moved forward to HEAD (this repairs a run that pushed `vX.Y.Z` but failed to move `vX`; just re-run the workflow), and if `vX` already points at HEAD it does nothing. No GitHub Release is created.
 
 Manual release or override: run the **Release** workflow from the Actions tab (on `main`) and pick `bump` = `patch`, `minor` or `major`. `auto` behaves like a push.
 
