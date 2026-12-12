@@ -41,7 +41,7 @@ Needs `gpg`, `curl`, `jq`, `diff`, and preferably an authenticated `gh`. The scr
 
 1. Prints the release date and refuses releases on/after 2026-12-05 (see HCSEC-2026-64) unless `--allow-post-incident` is given.
 2. Imports `hashicorp.asc` into a throwaway keyring and checks the primary fingerprint `C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F`.
-3. Downloads `terraform_<v>_SHA256SUMS` and `.sig`, and requires a good signature from that key.
+3. Downloads `terraform_<v>_SHA256SUMS` and `.sig`, and requires a good signature from that key, made by its signing subkey `374E C75B 4859 1360 4A83 1CC7 C820 C6D5 CD27 AB87` (in use since 2021). A signature from any other subkey is refused.
 4. Compares the sums with the newest Wayback Machine snapshot from before 2026-12-05. It prints one of `MATCH`, `MISMATCH` (exits non-zero, writes nothing) or `NO PRE-INCIDENT SNAPSHOT`. A network or HTTP error talking to the Wayback Machine fails the script; it is not treated as "no snapshot".
 5. Writes `checksums/terraform_<v>_SHA256SUMS`. It will not overwrite an existing file with different content.
 
@@ -65,6 +65,7 @@ HashiCorp's CI was compromised on 2026-12-05 (HCSEC-2026-64) and release credent
 
 - `hashicorp/terraform` at commit `443ebd734f18bd3a2344e66ed6cadc5de184c6a4` (committed 2026-12-01), `internal/releaseauth/signature.go` (`HashiCorpPublicKey`).
 - Cross-checked as byte-identical armored keys in `hashicorp/terraform` `internal/getproviders/public_keys.go` at the same commit, and in `hashicorp/hc-install` `internal/pubkey/pubkey.go` at commit `5cb004b61fb910e8340da1cd8e22a5cd1de3e719` (committed 2026-11-30).
+- Because commit dates can be backdated, the key was also compared with the copies in `hashicorp/terraform` release tags `v1.6.0` (2023-10) and `v1.9.0` (2024-06): same primary key and same three subkeys (fingerprints and creation dates). The only difference is the expiry, which was extended from 2026-04 to 2030. No signing subkey has been added since.
 
 ## Migrating from hashicorp/setup-terraform
 

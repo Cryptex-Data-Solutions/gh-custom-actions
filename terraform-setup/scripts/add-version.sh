@@ -22,6 +22,10 @@ set -euo pipefail
 
 EXPECTED_FPR="C874011F0AB405110D02105534365D9472D7468F"
 EXPECTED_FPR_DISPLAY="C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F"
+# The signing subkey HashiCorp has used since 2021. A signature from any other
+# subkey (even one that chains to the primary key) is refused.
+EXPECTED_SIGNING_FPR="374EC75B485913604A831CC7C820C6D5CD27AB87"
+EXPECTED_SIGNING_FPR_DISPLAY="374E C75B 4859 1360 4A83 1CC7 C820 C6D5 CD27 AB87"
 INCIDENT_DATE="2026-12-05"
 INCIDENT_CUTOFF_TS="20261204235959"   # last Wayback timestamp considered pre-incident
 
@@ -133,7 +137,13 @@ if [[ "$sig_primary_fpr" != "$EXPECTED_FPR" ]]; then
   printf '%s\n' "$gpg_status" >&2
   exit 1
 fi
-echo "signature: GOOD, primary key ${EXPECTED_FPR_DISPLAY}"
+sig_signing_fpr="$(printf '%s\n' "$gpg_status" | awk '$1=="[GNUPG:]" && $2=="VALIDSIG"{print $3; exit}')"
+if [[ "$sig_signing_fpr" != "$EXPECTED_SIGNING_FPR" ]]; then
+  echo "ERROR: signed by subkey '${sig_signing_fpr}', expected signing subkey ${EXPECTED_SIGNING_FPR}" >&2
+  printf '%s\n' "$gpg_status" >&2
+  exit 1
+fi
+echo "signature: GOOD, primary key ${EXPECTED_FPR_DISPLAY}, signing subkey ${EXPECTED_SIGNING_FPR_DISPLAY}"
 
 # ---- 4. Wayback cross-check ---------------------------------------------------
 # CDX API: results are sorted oldest to newest; a negative limit returns the
@@ -213,6 +223,7 @@ echo "---------------- paste into the PR description ----------------"
 echo "Terraform version:    ${VERSION}"
 echo "Release published_at: ${published_at}"
 echo "Signing fingerprint:  ${EXPECTED_FPR_DISPLAY} (GOODSIG + VALIDSIG verified)"
+echo "Signing subkey:       ${EXPECTED_SIGNING_FPR_DISPLAY}"
 echo "Wayback cross-check:  ${wayback_result} (snapshot: ${snapshot_ts})"
 echo "File written:         terraform-setup/checksums/${SUMS_NAME}"
 echo "---------------------------------------------------------------"
