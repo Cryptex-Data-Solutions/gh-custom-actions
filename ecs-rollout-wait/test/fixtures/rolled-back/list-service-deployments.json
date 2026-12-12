@@ -1,0 +1,18 @@
+{
+  "serviceDeployments": [
+    {
+      "serviceDeploymentArn": "arn:aws:ecs:us-east-1:111111111111:service-deployment/example-cluster/example-service/aaaa1111",
+      "createdAt": "2026-01-01T10:00:00+00:00",
+      "status": "ROLLBACK_SUCCESSFUL",
+      "statusReason": "Circuit breaker triggered a rollback.",
+      "targetServiceRevisionArn": "arn:aws:ecs:us-east-1:111111111111:service-revision/example-cluster/example-service/222"
+    },
+    {
+      "serviceDeploymentArn": "arn:aws:ecs:us-east-1:111111111111:service-deployment/example-cluster/example-service/bbbb0000",
+      "createdAt": "2025-12-01T10:00:00+00:00",
+      "status": "ROLLBACK_SUCCESSFUL",
+      "statusReason": "Older rollback.",
+      "targetServiceRevisionArn": "arn:aws:ecs:us-east-1:111111111111:service-revision/example-cluster/example-service/111"
+    }
+  ]
+}

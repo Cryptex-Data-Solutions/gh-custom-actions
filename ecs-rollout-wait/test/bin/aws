@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Fake `aws` for testing ecs-rollout-wait. Never talks to AWS.
+#
+#   FAKE_AWS_FIXTURES  directory holding the scenario's canned responses
+#   FAKE_AWS_STATE     writable directory for per-subcommand call counters
+#
+# `aws ecs <sub> ...` is the Nth call of <sub>. The response is, first match:
+#   <sub>.<N>.error   an error: line 1 = exit code, rest = stderr text
+#   <sub>.error       an error for every call
+#   <sub>.<N>.json    the Nth response
+#   <sub>.json        the response for any call without its own file
+# If nothing matches the shim fails like an unknown subcommand.
+set -euo pipefail
+
+: "${FAKE_AWS_FIXTURES:?FAKE_AWS_FIXTURES not set}"
+: "${FAKE_AWS_STATE:?FAKE_AWS_STATE not set}"
+mkdir -p "$FAKE_AWS_STATE"
+
+if [[ "${1:-}" != "ecs" || -z "${2:-}" ]]; then
+  echo "fake aws: only 'aws ecs <subcommand>' is supported, got: $*" >&2
+  exit 2
+fi
+sub="$2"
+
+counter_file="${FAKE_AWS_STATE}/count.${sub}"
+n=0
+if [[ -f "$counter_file" ]]; then
+  n="$(cat "$counter_file")"
+fi
+n=$((n + 1))
+echo "$n" > "$counter_file"
+echo "${sub} #${n}: $*" >> "${FAKE_AWS_STATE}/calls.log"
+
+for err in "${FAKE_AWS_FIXTURES}/${sub}.${n}.error" "${FAKE_AWS_FIXTURES}/${sub}.error"; do
+  if [[ -f "$err" ]]; then
+    code="$(head -n 1 "$err")"
+    tail -n +2 "$err" >&2
+    exit "$code"
+  fi
+done
+
+for resp in "${FAKE_AWS_FIXTURES}/${sub}.${n}.json" "${FAKE_AWS_FIXTURES}/${sub}.json"; do
+  if [[ -f "$resp" ]]; then
+    cat "$resp"
+    exit 0
+  fi
+done
+
+echo "fake aws: no fixture for '${sub}' call #${n} in ${FAKE_AWS_FIXTURES}" >&2
+exit 2

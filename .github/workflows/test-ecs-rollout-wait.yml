@@ -1,0 +1,83 @@
+name: Test ecs-rollout-wait
+
+# No real AWS: a fake `aws` executable (ecs-rollout-wait/test/bin/aws) returns
+# canned JSON from ecs-rollout-wait/test/fixtures/<scenario>/.
+
+on:
+  pull_request:
+    paths:
+      - 'ecs-rollout-wait/**'
+      - '.github/workflows/test-ecs-rollout-wait.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  scenario:
+    name: ${{ matrix.scenario }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario:
+          - success-draining
+          - unchanged-apply
+          - throttle-then-ok
+          - failed-circuit-breaker
+          - rolled-back
+          - rolled-back-disappeared-fallback
+          - never-appears-timeout
+          - stuck-timeout
+          - access-denied
+          - service-not-found
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Put the fake aws first on PATH
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          echo "${GITHUB_WORKSPACE}/ecs-rollout-wait/test/bin" >> "$GITHUB_PATH"
+          echo "FAKE_AWS_FIXTURES=${GITHUB_WORKSPACE}/ecs-rollout-wait/test/fixtures/${SCENARIO}" >> "$GITHUB_ENV"
+          echo "FAKE_AWS_STATE=${RUNNER_TEMP}/fake-aws-state" >> "$GITHUB_ENV"
+
+      - name: Check the shim is the aws being used
+        run: |
+          set -euo pipefail
+          resolved="$(command -v aws)"
+          echo "aws resolves to ${resolved}"
+          if [[ "$resolved" != "${GITHUB_WORKSPACE}/ecs-rollout-wait/test/bin/aws" ]]; then
+            echo "::error::fake aws is not first on PATH"
+            exit 1
+          fi
+
+      - name: Run the action
+        id: act
+        continue-on-error: true
+        uses: ./ecs-rollout-wait
+        with:
+          cluster: example-cluster
+          service: example-service
+          task-definition: arn:aws:ecs:us-east-1:111111111111:task-definition/example-app:42
+          timeout: '6'
+          interval: '1'
+
+      - name: Assert outcome and result match the scenario's expect file
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          ACT_OUTCOME: ${{ steps.act.outcome }}
+          ACT_RESULT: ${{ steps.act.outputs.result }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "ecs-rollout-wait/test/fixtures/${SCENARIO}/expect"
+          echo "scenario=${SCENARIO}: outcome='${ACT_OUTCOME}' (expected '${EXPECT_OUTCOME}'), result='${ACT_RESULT}' (expected '${EXPECT_RESULT}')"
+          if [[ "$ACT_OUTCOME" != "$EXPECT_OUTCOME" ]]; then
+            echo "::error::unexpected step outcome '${ACT_OUTCOME}', expected '${EXPECT_OUTCOME}'"
+            exit 1
+          fi
+          if [[ "$ACT_RESULT" != "$EXPECT_RESULT" ]]; then
+            echo "::error::unexpected result output '${ACT_RESULT}', expected '${EXPECT_RESULT}'"
+            exit 1
+          fi

@@ -1,0 +1,42 @@
+{
+  "tasks": [
+    {
+      "taskArn": "arn:aws:ecs:us-east-1:111111111111:task/example-cluster/0000000000000000000000000000bbbb",
+      "taskDefinitionArn": "arn:aws:ecs:us-east-1:111111111111:task-definition/example-app:42",
+      "stoppedAt": "2026-01-01T10:02:10+00:00",
+      "stopCode": "EssentialContainerExited",
+      "stoppedReason": "Essential container in task exited",
+      "containers": [
+        {
+          "name": "app",
+          "reason": "OutOfMemoryError: Container killed due to memory usage",
+          "exitCode": 137,
+          "lastStatus": "STOPPED"
+        }
+      ]
+    },
+    {
+      "taskArn": "arn:aws:ecs:us-east-1:111111111111:task/example-cluster/0000000000000000000000000000cccc",
+      "taskDefinitionArn": "arn:aws:ecs:us-east-1:111111111111:task-definition/example-app:42",
+      "stoppedAt": "2026-01-01T10:01:10+00:00",
+      "stopCode": "TaskFailedToStart",
+      "stoppedReason": "Task failed ELB health checks in (target-group example-tg)",
+      "containers": [
+        {
+          "name": "app",
+          "exitCode": 1,
+          "lastStatus": "STOPPED"
+        }
+      ]
+    },
+    {
+      "taskArn": "arn:aws:ecs:us-east-1:111111111111:task/example-cluster/0000000000000000000000000000dddd",
+      "taskDefinitionArn": "arn:aws:ecs:us-east-1:111111111111:task-definition/example-app:41",
+      "stoppedAt": "2025-12-31T10:00:00+00:00",
+      "stopCode": "ServiceSchedulerInitiated",
+      "stoppedReason": "Scaling activity initiated by deployment ecs-svc/999",
+      "containers": []
+    }
+  ],
+  "failures": []
+}
