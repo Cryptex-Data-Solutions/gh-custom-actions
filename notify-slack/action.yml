@@ -1,0 +1,273 @@
+name: 'Notify Slack'
+description: 'Post the workflow status to a Slack incoming webhook with curl. Drop-in replacement for ravsamhq/notify-slack-action (no Node).'
+author: 'Bradley Goulding'
+inputs:
+  status:
+    description: 'Job status: success, failure, cancelled, skipped (anything else is treated as "warnings")'
+    required: true
+  token:
+    description: 'GitHub token, only used to look up the workflow URL for the {workflow_url} placeholder'
+    required: false
+    default: ""
+  notification_title:
+    description: 'Notification message title (shown above the message)'
+    required: false
+    default: "New Github Action Run"
+  message_format:
+    description: 'Notification message format. See the README for placeholders.'
+    required: false
+    default: "{emoji} *{workflow}* {status_message} in <{repo_url}|{repo}@{branch}> on <{commit_url}|{commit_sha}>"
+  footer:
+    description: 'Footer of the message'
+    required: false
+    default: "<{run_url}|View Run>"
+  notify_when:
+    description: 'Comma-separated statuses that send a notification'
+    required: false
+    default: "success,failure,cancelled,warnings,skipped"
+  mention_users:
+    description: 'Comma-separated Slack user IDs to mention'
+    required: false
+    default: ""
+  mention_users_when:
+    description: 'Statuses on which users are mentioned'
+    required: false
+    default: "success,failure,cancelled,warnings,skipped"
+  mention_groups:
+    description: 'Comma-separated Slack group IDs to mention (a leading ! means a special mention such as !channel)'
+    required: false
+    default: ""
+  mention_groups_when:
+    description: 'Statuses on which groups are mentioned'
+    required: false
+    default: "success,failure,cancelled,warnings,skipped"
+  icon_success:
+    description: 'Icon used when the status is success'
+    required: false
+    default: ":heavy_check_mark:"
+  icon_failure:
+    description: 'Icon used when the status is failure'
+    required: false
+    default: ":x:"
+  icon_cancelled:
+    description: 'Icon used when the status is cancelled'
+    required: false
+    default: ":x:"
+  icon_warnings:
+    description: 'Icon used when the status is warnings'
+    required: false
+    default: ":large_orange_diamond:"
+  icon_skipped:
+    description: 'Icon used when the status is skipped'
+    required: false
+    default: ":fast_forward:"
+  # ---- additions over upstream -------------------------------------------
+  fail_on_error:
+    description: 'If "true", fail the step when the Slack POST fails. Default "false": log a warning and carry on.'
+    required: false
+    default: "false"
+  key_steps:
+    description: 'JSON array [{"name":"...","outcome":"..."}]. When status is not success, " at <name>" of the first step with outcome failure or cancelled is appended to {status_message}.'
+    required: false
+    default: ""
+  text:
+    description: 'If set, replaces the whole message (title, message_format and footer are ignored; mentions still apply). Placeholders are expanded.'
+    required: false
+    default: ""
+runs:
+  using: "composite"
+  steps:
+    - name: Post to Slack
+      shell: bash
+      env:
+        # Inputs are passed via env, never interpolated into the script body.
+        # SLACK_WEBHOOK_URL is not an input: it comes from the caller's env, as upstream.
+        STATUS: ${{ inputs.status }}
+        TOKEN: ${{ inputs.token }}
+        TITLE_TPL: ${{ inputs.notification_title }}
+        MESSAGE_TPL: ${{ inputs.message_format }}
+        FOOTER_TPL: ${{ inputs.footer }}
+        NOTIFY_WHEN: ${{ inputs.notify_when }}
+        MENTION_USERS: ${{ inputs.mention_users }}
+        MENTION_USERS_WHEN: ${{ inputs.mention_users_when }}
+        MENTION_GROUPS: ${{ inputs.mention_groups }}
+        MENTION_GROUPS_WHEN: ${{ inputs.mention_groups_when }}
+        ICON_SUCCESS: ${{ inputs.icon_success }}
+        ICON_FAILURE: ${{ inputs.icon_failure }}
+        ICON_CANCELLED: ${{ inputs.icon_cancelled }}
+        ICON_WARNINGS: ${{ inputs.icon_warnings }}
+        ICON_SKIPPED: ${{ inputs.icon_skipped }}
+        FAIL_ON_ERROR: ${{ inputs.fail_on_error }}
+        KEY_STEPS: ${{ inputs.key_steps }}
+        TEXT_OVERRIDE: ${{ inputs.text }}
+      run: |
+        set -euo pipefail
+
+        # Print a comma-separated list one item per line: trimmed, empties dropped.
+        split_list() {
+          jq -rn --arg l "$1" '$l | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) | .[]'
+        }
+
+        # 0 if $1 is exactly one of the items of comma-separated list $2.
+        in_list() {
+          local needle="$1" item
+          while IFS= read -r item; do
+            if [[ "$item" == "$needle" ]]; then
+              return 0
+            fi
+          done < <(split_list "$2")
+          return 1
+        }
+
+        # Replace {name} placeholders in $1 using the JSON object $PLACEHOLDERS.
+        # Single pass, so a value that contains "{repo}" is NOT expanded again.
+        # Unknown placeholders are left as written.
+        render() {
+          jq -rn --arg t "$1" --argjson p "$PLACEHOLDERS" \
+            '$t | gsub("\\{(?<k>[a-z_]+)\\}"; ($p[.k] // ("{" + .k + "}")))'
+        }
+
+        # ---- 1. Should we notify at all? -----------------------------------
+        echo "Step 1/5: checking notify_when and SLACK_WEBHOOK_URL"
+        echo "status: ${STATUS}"
+        if ! in_list "$STATUS" "$NOTIFY_WHEN"; then
+          echo "Status '${STATUS}' is not in notify_when ('${NOTIFY_WHEN}'). No notification sent."
+          exit 0
+        fi
+        if [[ -z "${SLACK_WEBHOOK_URL:-}" ]]; then
+          echo "::notice::SLACK_WEBHOOK_URL is not set. Skipping the Slack notification."
+          exit 0
+        fi
+
+        # ---- 2. Status wording, colour, icon -------------------------------
+        echo "Step 2/5: status wording"
+        case "$STATUS" in
+          success)   color="good";    status_message="passed";               emoji="$ICON_SUCCESS" ;;
+          failure)   color="danger";  status_message="failed";               emoji="$ICON_FAILURE" ;;
+          cancelled) color="danger";  status_message="cancelled";            emoji="$ICON_CANCELLED" ;;
+          skipped)   color="#4a4a4a"; status_message="skipped";              emoji="$ICON_SKIPPED" ;;
+          *)         color="warning"; status_message="passed with warnings"; emoji="$ICON_WARNINGS" ;;
+        esac
+
+        # key_steps: name the first failed/cancelled step. A bad key_steps never blocks the notification.
+        if [[ "$STATUS" != "success" && -n "$KEY_STEPS" ]]; then
+          failed_step=""
+          if ! failed_step="$(jq -r 'if type == "array" then [ .[] | select(.outcome == "failure" or .outcome == "cancelled") ][0].name // empty else error("key_steps must be a JSON array") end' <<< "$KEY_STEPS")"; then
+            echo "::warning::key_steps is not a valid JSON array of {name, outcome}. Ignoring it."
+            failed_step=""
+          fi
+          if [[ -n "$failed_step" ]]; then
+            status_message="${status_message} at ${failed_step}"
+          fi
+        fi
+
+        # ---- 3. Placeholders -----------------------------------------------
+        echo "Step 3/5: building message"
+        repo="$GITHUB_REPOSITORY"
+        repo_url="${GITHUB_SERVER_URL}/${repo}"
+
+        # {workflow_url} needs an API call (as upstream); only make it when a template uses it.
+        workflow_url=""
+        if [[ "${TITLE_TPL}${MESSAGE_TPL}${FOOTER_TPL}${TEXT_OVERRIDE}" == *"{workflow_url}"* ]]; then
+          api_url="${GITHUB_API_URL}/repos/${repo}/actions/workflows"
+          accept="Accept: application/vnd.github.v3+json"
+          if [[ -n "$TOKEN" ]]; then
+            # Token goes in through a curl config on stdin so it is not on the command line.
+            resp="$(printf 'header = "Authorization: token %s"\n' "$TOKEN" | curl -fsS --max-time 20 -K - -H "$accept" "$api_url")" || resp=""
+          else
+            resp="$(curl -fsS --max-time 20 -H "$accept" "$api_url")" || resp=""
+          fi
+          workflow_url="$(jq -r --arg n "$GITHUB_WORKFLOW" '[ .workflows[]? | select(.name == $n) ][0].html_url // empty' <<< "$resp")" || workflow_url=""
+          echo "workflow_url: ${workflow_url:-<not found>}"
+        fi
+
+        # PR number: pull_request events, or workflow_run with an associated PR. Empty if none.
+        pr=""
+        commit_title=""
+        if [[ -n "${GITHUB_EVENT_PATH:-}" && -f "$GITHUB_EVENT_PATH" ]]; then
+          pr="$(jq -r '.pull_request.number // .workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")"
+          # First line of the head commit message (push events carry it; others do not).
+          commit_title="$(jq -r '(.head_commit.message // "") | split("\n")[0]' "$GITHUB_EVENT_PATH")"
+        fi
+
+        PLACEHOLDERS="$(jq -n \
+          --arg repo "$repo" \
+          --arg branch "$GITHUB_REF" \
+          --arg branch_url "${repo_url}/tree/${GITHUB_REF#refs/heads/}" \
+          --arg commit_sha "${GITHUB_SHA:0:7}" \
+          --arg commit_url "${repo_url}/commit/${GITHUB_SHA}" \
+          --arg repo_url "$repo_url" \
+          --arg run_url "${repo_url}/actions/runs/${GITHUB_RUN_ID}" \
+          --arg job "${GITHUB_JOB:-}" \
+          --arg workflow "$GITHUB_WORKFLOW" \
+          --arg workflow_url "$workflow_url" \
+          --arg color "$color" \
+          --arg status_message "$status_message" \
+          --arg emoji "$emoji" \
+          --arg pr "$pr" \
+          --arg actor "${GITHUB_ACTOR:-}" \
+          --arg commit_title "$commit_title" \
+          '$ARGS.named')"
+
+        # ---- 4. Mentions ---------------------------------------------------
+        echo "Step 4/5: mentions"
+        mention_users=""
+        if [[ "$MENTION_USERS_WHEN" == *"$STATUS"* ]]; then
+          while IFS= read -r id; do
+            mention_users="${mention_users:+${mention_users} }<@${id}>"
+          done < <(split_list "$MENTION_USERS")
+        fi
+        mention_groups=""
+        if [[ "$MENTION_GROUPS_WHEN" == *"$STATUS"* ]]; then
+          while IFS= read -r id; do
+            if [[ "$id" == !* ]]; then
+              mention_groups="${mention_groups:+${mention_groups} }<${id}>"        # e.g. <!channel>
+            else
+              mention_groups="${mention_groups:+${mention_groups} }<!subteam^${id}>"
+            fi
+          done < <(split_list "$MENTION_GROUPS")
+        fi
+
+        # ---- 5. Payload and POST -------------------------------------------
+        if [[ -n "$TEXT_OVERRIDE" ]]; then
+          message="$(render "$TEXT_OVERRIDE")"
+        else
+          message="$(render "$MESSAGE_TPL")"
+        fi
+        body="$message"
+        for part in "$mention_users" "$mention_groups"; do
+          if [[ -n "$part" ]]; then
+            body="${body:+${body}$'\n'}${part}"
+          fi
+        done
+
+        if [[ -n "$TEXT_OVERRIDE" ]]; then
+          payload="$(jq -n --arg text "$body" '{text: $text}')"
+        else
+          title="$(render "$TITLE_TPL")"
+          footer="$(render "$FOOTER_TPL")"
+          payload="$(jq -n --arg text "$body" --arg title "$title" --arg color "$color" --arg footer "$footer" \
+            '{attachments: [{text: $text, fallback: $title, pretext: $title, color: $color, mrkdwn_in: ["text"], footer: $footer}]}')"
+        fi
+
+        echo "Step 5/5: posting to Slack"
+        resp_file="$(mktemp)"
+        http_code="$(curl -sS -o "$resp_file" -w '%{http_code}' --max-time 30 -X POST \
+          -H 'Content-type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL" <<< "$payload")" || http_code="000"
+        if [[ "$http_code" =~ ^2 ]]; then
+          echo "Slack notification sent (HTTP ${http_code})."
+          exit 0
+        fi
+
+        # The webhook URL is a secret: print the status code and Slack's reply, never the URL.
+        detail="HTTP ${http_code}: $(head -c 200 "$resp_file")"
+        case "$FAIL_ON_ERROR" in
+          true|TRUE|True)
+            echo "::error::Slack notification failed (${detail}) and fail_on_error is true."
+            exit 1
+            ;;
+          *)
+            echo "::warning::Slack notification failed (${detail}). Continuing, fail_on_error is false."
+            exit 0
+            ;;
+        esac
