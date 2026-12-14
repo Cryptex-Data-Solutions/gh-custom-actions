@@ -137,6 +137,91 @@ jobs:
           ' "$f"
           rm -f "$CAPTURE_DIR"/*
 
+      # ---- 4b. group mentions: !channel and a subteam id ------------------
+      - name: Case 4b - mention_groups on failure
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: failure
+          mention_groups: '!channel,G9'
+          mention_groups_when: success,failure
+
+      - name: Case 4b - assert
+        run: |
+          set -euo pipefail
+          f="$CAPTURE_DIR/001.json"
+          cat "$f"; echo
+          jq -e '(.attachments[0].text | endswith("\n<!channel> <!subteam^G9>"))' "$f"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 4c. status is trimmed (upstream getInput trims) ------------------
+      - name: Case 4c - status with surrounding whitespace
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: "  failure\n"
+
+      - name: Case 4c - assert still notified as a failure
+        run: |
+          set -euo pipefail
+          f="$CAPTURE_DIR/001.json"
+          cat "$f"; echo
+          jq -e '.attachments[0].color == "danger" and (.attachments[0].text | contains(" failed in "))' "$f"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 4d. {commit_title}: first line of head_commit.message only -------
+      # The action reads the event from GITHUB_EVENT_PATH; point it at a push fixture.
+      - name: Case 4d - commit_title from a push event fixture
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+          GITHUB_EVENT_PATH: ${{ github.workspace }}/notify-slack/test/push-event.json
+        with:
+          status: success
+          message_format: 'title=[{commit_title}] pr=[{pr}]'
+
+      - name: Case 4d - assert only the first line appears
+        run: |
+          set -euo pipefail
+          f="$CAPTURE_DIR/001.json"
+          cat "$f"; echo
+          jq -e '.attachments[0].text == "title=[feat: first line of the head commit] pr=[]"' "$f"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 4e. empty message and no mentions: nothing is posted -------------
+      - name: Case 4e - empty text
+        id: empty
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: success
+          # {commit_title} renders empty on pull_request events (no head_commit in the event).
+          text: '{commit_title}'
+
+      - name: Case 4e - empty message_format, title and footer
+        id: empty_format
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: success
+          message_format: '{commit_title}'
+          notification_title: '{commit_title}'
+          footer: '{commit_title}'
+
+      - name: Case 4e - assert nothing posted
+        env:
+          OUTCOME: ${{ steps.empty.outcome }}
+          OUTCOME_FORMAT: ${{ steps.empty_format.outcome }}
+        run: |
+          set -euo pipefail
+          [[ "$OUTCOME" == "success" && "$OUTCOME_FORMAT" == "success" ]] || { echo "::error::expected success, got ${OUTCOME}/${OUTCOME_FORMAT}"; exit 1; }
+          count="$(find "$CAPTURE_DIR" -name '*.json' | wc -l)"
+          [[ "$count" -eq 0 ]] || { echo "::error::expected 0 posts, got ${count}"; exit 1; }
+
       # ---- 5. text replaces everything; mentions still apply --------------
       - name: Case 5 - text
         uses: ./notify-slack
