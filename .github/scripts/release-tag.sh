@@ -26,7 +26,7 @@ REMOTE="origin"
 log() { echo "release-tag: $*"; }
 die() { echo "release-tag: ERROR: $*" >&2; exit 1; }
 
-RULESET_HINT="The tag push was rejected. If the repo has the tag ruleset 'protect-version-tags' (refs/tags/v*, Admin role only), the default GITHUB_TOKEN cannot bypass it. Add the GitHub Actions integration as a bypass actor on that ruleset, or use a GitHub App token. See RELEASING.md."
+RULESET_HINT="The tag push was rejected. If the repo has the tag ruleset 'protect-version-tags' (refs/tags/v*, Admin role only), only its bypass actors can push v* tags. Check the release App is installed on this repo and is a bypass actor on that ruleset, and that the 'release' environment holds its credentials. See RELEASING.md."
 
 # check_major_tag MAJOR_TAG
 # Sets OLD_MAJOR_SHA ("" when the tag does not exist locally).

@@ -24,20 +24,31 @@ Check what a commit would do, without changing anything:
 .github/scripts/release-tag.sh --dry-run --bump minor
 ```
 
-## Prerequisite: tag ruleset bypass
+## Prerequisite: release App and tag ruleset bypass
 
-The repo has a tag ruleset `protect-version-tags` (id 18200500) that restricts creating, updating and deleting `refs/tags/v*` to the repository Admin role. The default `GITHUB_TOKEN` cannot push those tags unless **GitHub Actions is a bypass actor** on that ruleset (Repo Settings > Rules > Rulesets > `protect-version-tags` > Bypass list > "GitHub Actions"). Without it, the workflow's tag pushes are rejected and it fails with an error pointing here.
+The tag ruleset `protect-version-tags` (id 18200500) restricts creating, updating and deleting `refs/tags/v*` to its bypass actors. The default `GITHUB_TOKEN` cannot be one: GitHub rejects the built-in GitHub Actions app as a bypass actor ("must be part of the ruleset source or owner organization"). So the release job pushes tags as a dedicated org GitHub App instead. One App serves every repo in the org that releases this way.
 
-That bypass applies to every workflow in the repo, not just this one. It is safe only while these hold:
+**The App (once per org).** Owned by the `Cryptex-Data-Solutions` org, repository permission **Contents: Read and write** only, webhooks off, installable only on this account. It is used for nothing but release tagging: never give it to the worker bot or anything else.
+
+**Per repo:**
+
+1. Install the App on the repo (App settings > Install App).
+2. Add the App as a bypass actor on the repo's `v*` tag ruleset.
+3. Create a `release` environment with deployment branches limited to `main`, holding:
+   - variable `RELEASE_APP_CLIENT_ID`: the App's client ID
+   - secret `RELEASE_APP_PRIVATE_KEY`: the App's private key (`.pem`)
+4. Copy `.github/workflows/release.yml` and `.github/scripts/release-tag.sh`.
+
+The job mints a token scoped to its own repo with `contents: write`, checks out with it, and pushes tags with it. If any of this is missing, the token step or the tag push fails and the error points here.
+
+**Why this is safe.** The App's key is only reachable from the `release` environment, and only workflow runs on `main` (reviewed code) can deploy to it. Keep these holding as well:
 
 - **The repo default workflow token is read-only**, and Actions may not approve pull requests (Settings > Actions > General).
-- **Every workflow except `release.yml` sets an explicit read-only `permissions:` block.** Branch and PR workflows run code anyone with write access can change, so they must never get `contents: write`.
-- **`release.yml` is the only workflow with `contents: write`**, and its job only runs when `github.ref` is `refs/heads/main`, i.e. reviewed code.
+- **Every workflow sets an explicit `permissions:` block**, read-only unless it has a reviewed reason not to be.
 - **No `pull_request_target` or `workflow_run` triggers.**
-- **The worker bot (GitHub App) never gets the `workflows` permission.** Without it the bot cannot add or edit a workflow, so it cannot create one that moves tags.
-- **Only the repo owner has direct write access.**
+- **The worker bot never gets the `workflows` permission**, so it cannot add a workflow that targets the `release` environment.
 
-If any of these stop holding (a second human writer, or the bot needs to edit workflows), switch to a dedicated GitHub App for tagging: make it the only bypass actor, keep its key in a `release` environment restricted to `main`, and mint its token in the release job.
+**Rotating the key:** generate a new private key in the App settings, update `RELEASE_APP_PRIVATE_KEY` in every repo's `release` environment, then delete the old key in the App settings.
 
 ## Consuming
 
