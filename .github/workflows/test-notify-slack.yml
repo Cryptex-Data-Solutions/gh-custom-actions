@@ -172,12 +172,13 @@ jobs:
           rm -f "$CAPTURE_DIR"/*
 
       # ---- 4d. {commit_title}: first line of head_commit.message only -------
-      # The action reads the event from GITHUB_EVENT_PATH; point it at a push fixture.
+      # The runner ignores a step-level GITHUB_EVENT_PATH, so the action has a test-only
+      # NOTIFY_SLACK_EVENT_PATH override; point it at a push fixture.
       - name: Case 4d - commit_title from a push event fixture
         uses: ./notify-slack
         env:
           SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
-          GITHUB_EVENT_PATH: ${{ github.workspace }}/notify-slack/test/push-event.json
+          NOTIFY_SLACK_EVENT_PATH: ${{ github.workspace }}/notify-slack/test/push-event.json
         with:
           status: success
           message_format: 'title=[{commit_title}] pr=[{pr}]'
