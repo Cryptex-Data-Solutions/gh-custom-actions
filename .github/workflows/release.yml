@@ -4,8 +4,8 @@ name: Release
 # title) and moves the floating major tag vX. Logic lives in
 # .github/scripts/release-tag.sh (run it locally with --dry-run).
 #
-# PREREQUISITE: the tag ruleset 'protect-version-tags' restricts refs/tags/v*
-# to Admins; the default GITHUB_TOKEN cannot create tags there. See RELEASING.md.
+# PREREQUISITE: GitHub Actions must be a bypass actor on the tag ruleset
+# 'protect-version-tags', with the guardrails listed in RELEASING.md.
 
 on:
   push:

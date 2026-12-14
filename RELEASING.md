@@ -26,14 +26,18 @@ Check what a commit would do, without changing anything:
 
 ## Prerequisite: tag ruleset bypass
 
-The repo has a tag ruleset `protect-version-tags` (id 18200500) that restricts creating, updating and deleting `refs/tags/v*` to the repository Admin role. The default `GITHUB_TOKEN` cannot bypass it, so **the workflow's tag pushes are rejected until one of these is set up**. The workflow then fails with an error pointing here.
+The repo has a tag ruleset `protect-version-tags` (id 18200500) that restricts creating, updating and deleting `refs/tags/v*` to the repository Admin role. The default `GITHUB_TOKEN` cannot push those tags unless **GitHub Actions is a bypass actor** on that ruleset (Repo Settings > Rules > Rulesets > `protect-version-tags` > Bypass list > "GitHub Actions"). Without it, the workflow's tag pushes are rejected and it fails with an error pointing here.
 
-| Option | Setup | Trade-off |
-|---|---|---|
-| A. Add the GitHub Actions integration as a bypass actor on `protect-version-tags` | Repo Settings > Rules > Rulesets > `protect-version-tags` > Bypass list > add "GitHub Actions" | Simplest, no secrets. But it bypasses for every workflow in the repo, so any workflow that can get `contents: write` can move `v*` tags. Keep workflow changes under review (CODEOWNERS). |
-| B. Push with a GitHub App token | Create an App with `contents: write`, add it as a bypass actor, store its credentials as secrets, mint a token in the workflow (this needs one more action, which today's workflow deliberately avoids) and use it for the push | Only that App can bypass, and the token is short-lived. More setup, a key to manage, and an extra pinned action. |
+That bypass applies to every workflow in the repo, not just this one. It is safe only while these hold:
 
-Neither is configured by this repo's code.
+- **The repo default workflow token is read-only**, and Actions may not approve pull requests (Settings > Actions > General).
+- **Every workflow except `release.yml` sets an explicit read-only `permissions:` block.** Branch and PR workflows run code anyone with write access can change, so they must never get `contents: write`.
+- **`release.yml` is the only workflow with `contents: write`**, and its job only runs when `github.ref` is `refs/heads/main`, i.e. reviewed code.
+- **No `pull_request_target` or `workflow_run` triggers.**
+- **The worker bot (GitHub App) never gets the `workflows` permission.** Without it the bot cannot add or edit a workflow, so it cannot create one that moves tags.
+- **Only the repo owner has direct write access.**
+
+If any of these stop holding (a second human writer, or the bot needs to edit workflows), switch to a dedicated GitHub App for tagging: make it the only bypass actor, keep its key in a `release` environment restricted to `main`, and mint its token in the release job.
 
 ## Consuming
 
