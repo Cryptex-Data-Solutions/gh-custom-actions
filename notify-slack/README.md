@@ -101,8 +101,10 @@ Differences:
 - Placeholders are replaced in a single pass. Upstream replaces them one after another, so a value that itself contains `{repo}` (say, a workflow named `Deploy {repo}`) would be expanded a second time there. Here it stays as written.
 - Upstream does not wait for the POST and ignores the result. This waits for it (see the failure handling above).
 - Upstream's own `NODE_ENV=test` shortcut for `{workflow_url}` is not reproduced (test-only).
-
-No user-visible upstream behaviour was left unreproduced.
+- **Input whitespace.** Upstream trims every input (`getInput`). This trims only `status` and the comma-separated lists (`notify_when`, `mention_users`, `mention_groups`). `notification_title`, `message_format`, `footer`, `icon_*`, `token` and `text` keep their leading and trailing whitespace. YAML block scalars (`|`) end with a newline, so use `|-` if that matters.
+- **`{pr}`, `{actor}` and `{commit_title}` expand.** Upstream does not know them and leaves them in the message as literal text. A message that contains one of these literally will change.
+- **Empty message.** If the rendered message (`text`, or title, format and footer) is empty and there are no mentions, nothing is posted and a notice is logged. Upstream would post an empty message.
+- `{commit_title}` comes from the event payload, so it is only set on `push` events. On `pull_request` it is empty.
 
 ## Tests
 

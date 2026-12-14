@@ -108,6 +108,11 @@ runs:
           jq -rn --arg l "$1" '$l | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) | .[]'
         }
 
+        # Strip leading/trailing whitespace (including newlines), as upstream's getInput does.
+        trim() {
+          jq -rn --arg s "$1" '$s | gsub("^\\s+|\\s+$"; "")'
+        }
+
         # 0 if $1 is exactly one of the items of comma-separated list $2.
         in_list() {
           local needle="$1" item
@@ -129,6 +134,7 @@ runs:
 
         # ---- 1. Should we notify at all? -----------------------------------
         echo "Step 1/5: checking notify_when and SLACK_WEBHOOK_URL"
+        STATUS="$(trim "$STATUS")"
         echo "status: ${STATUS}"
         if ! in_list "$STATUS" "$NOTIFY_WHEN"; then
           echo "Status '${STATUS}' is not in notify_when ('${NOTIFY_WHEN}'). No notification sent."
@@ -187,7 +193,7 @@ runs:
         if [[ -n "${GITHUB_EVENT_PATH:-}" && -f "$GITHUB_EVENT_PATH" ]]; then
           pr="$(jq -r '.pull_request.number // .workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")"
           # First line of the head commit message (push events carry it; others do not).
-          commit_title="$(jq -r '(.head_commit.message // "") | split("\n")[0]' "$GITHUB_EVENT_PATH")"
+          commit_title="$(jq -r '((.head_commit.message // "") | split("\n")[0]) // ""' "$GITHUB_EVENT_PATH")"
         fi
 
         PLACEHOLDERS="$(jq -n \
@@ -241,17 +247,29 @@ runs:
           fi
         done
 
+        title=""
+        footer=""
+        if [[ -z "$TEXT_OVERRIDE" ]]; then
+          title="$(render "$TITLE_TPL")"
+          footer="$(render "$FOOTER_TPL")"
+        fi
+
+        # Nothing to say (empty message, no title/footer, no mentions): do not post an empty Slack message.
+        if [[ -z "${body}${title}${footer}" ]]; then
+          echo "::notice::The rendered message is empty and there are no mentions. Not posting to Slack."
+          exit 0
+        fi
+
         if [[ -n "$TEXT_OVERRIDE" ]]; then
           payload="$(jq -n --arg text "$body" '{text: $text}')"
         else
-          title="$(render "$TITLE_TPL")"
-          footer="$(render "$FOOTER_TPL")"
           payload="$(jq -n --arg text "$body" --arg title "$title" --arg color "$color" --arg footer "$footer" \
             '{attachments: [{text: $text, fallback: $title, pretext: $title, color: $color, mrkdwn_in: ["text"], footer: $footer}]}')"
         fi
 
         echo "Step 5/5: posting to Slack"
         resp_file="$(mktemp)"
+        trap 'rm -f "$resp_file"' EXIT
         http_code="$(curl -sS -o "$resp_file" -w '%{http_code}' --max-time 30 -X POST \
           -H 'Content-type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL" <<< "$payload")" || http_code="000"
         if [[ "$http_code" =~ ^2 ]]; then
