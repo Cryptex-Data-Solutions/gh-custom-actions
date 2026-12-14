@@ -1,0 +1,13 @@
+{
+  "serviceRevisions": [
+    {
+      "serviceRevisionArn": "arn:aws:ecs:us-east-1:111111111111:service-revision/example-cluster/example-service/222",
+      "taskDefinition": "arn:aws:ecs:us-east-1:111111111111:task-definition/example-app:42"
+    },
+    {
+      "serviceRevisionArn": "arn:aws:ecs:us-east-1:111111111111:service-revision/example-cluster/example-service/111",
+      "taskDefinition": "arn:aws:ecs:us-east-1:111111111111:task-definition/example-app:41"
+    }
+  ],
+  "failures": []
+}

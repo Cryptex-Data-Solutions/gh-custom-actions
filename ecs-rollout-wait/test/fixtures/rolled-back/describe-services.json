@@ -1,0 +1,46 @@
+{
+  "services": [
+    {
+      "serviceName": "example-service",
+      "deployments": [
+        {
+          "id": "ecs-svc/3000",
+          "taskDefinition": "arn:aws:ecs:us-east-1:111111111111:task-definition/example-app:41",
+          "status": "PRIMARY",
+          "rolloutState": "IN_PROGRESS",
+          "rolloutStateReason": "ECS deployment in progress.",
+          "runningCount": 1,
+          "pendingCount": 0,
+          "desiredCount": 2,
+          "failedTasks": 0
+        },
+        {
+          "id": "ecs-svc/2000",
+          "taskDefinition": "arn:aws:ecs:us-east-1:111111111111:task-definition/example-app:42",
+          "status": "ACTIVE",
+          "rolloutState": "FAILED",
+          "rolloutStateReason": "ECS deployment circuit breaker: tasks failed to start.",
+          "runningCount": 0,
+          "pendingCount": 0,
+          "desiredCount": 0,
+          "failedTasks": 3
+        }
+      ],
+      "events": [
+        {
+          "createdAt": "2026-01-01T10:03:00+00:00",
+          "message": "(service example-service) rolling back to deploymentId ecs-svc/1000."
+        },
+        {
+          "createdAt": "2026-01-01T10:02:59+00:00",
+          "message": "(service example-service) deployment failed: tasks failed to start."
+        },
+        {
+          "createdAt": "2026-01-01T10:02:10+00:00",
+          "message": "(service example-service) (task 0000000000000000000000000000bbbb) stopped: Essential container in task exited"
+        }
+      ]
+    }
+  ],
+  "failures": []
+}
