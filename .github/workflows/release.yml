@@ -1,0 +1,63 @@
+name: Release
+
+# Tags HEAD of main with the next vX.Y.Z (from the conventional-commit squash
+# title) and moves the floating major tag vX. Logic lives in
+# .github/scripts/release-tag.sh (run it locally with --dry-run).
+#
+# PREREQUISITE: tags are pushed as the org's release GitHub App, which is the
+# bypass actor on the tag ruleset 'protect-version-tags'. Its client ID and
+# private key live in the 'release' environment (deployments from main only).
+# Setup and guardrails: RELEASING.md.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump (auto reads the HEAD commit message)'
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Holds RELEASE_APP_CLIENT_ID (variable) and RELEASE_APP_PRIVATE_KEY
+    # (secret); restricted to deployments from main.
+    environment: release
+    # The tag push uses the App token below, not GITHUB_TOKEN.
+    permissions:
+      contents: read
+    steps:
+      - name: Mint release App token (this repo only)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Tag release
+        env:
+          BUMP: ${{ inputs.bump || 'auto' }}
+        run: |
+          set -euo pipefail
+          echo "Requested bump: $BUMP"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          .github/scripts/release-tag.sh --bump "$BUMP"
