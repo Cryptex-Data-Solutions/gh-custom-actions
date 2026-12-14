@@ -63,7 +63,8 @@ jobs:
           WANT: ${{ matrix.version }}
         run: |
           set -euo pipefail
-          first="$(terraform version | head -n 1)"
+          version_output="$(CHECKPOINT_DISABLE=1 terraform version)"
+          first="${version_output%%$'\n'*}"
           echo "$first"
           [[ "$first" == "Terraform v${WANT}" ]]
 
@@ -85,7 +86,8 @@ jobs:
           WANT: ${{ needs.discover.outputs.highest }}
         run: |
           set -euo pipefail
-          first="$(terraform version | head -n 1)"
+          version_output="$(CHECKPOINT_DISABLE=1 terraform version)"
+          first="${version_output%%$'\n'*}"
           echo "$first"
           [[ "$first" == "Terraform v${WANT}" ]]
 
