@@ -97,7 +97,12 @@ runs:
         unzip -o -q "$zip_path" -d "$install_dir"
         echo "$install_dir" >> "$GITHUB_PATH"
 
-        actual_first_line="$("${install_dir}/terraform" version | head -n 1)"
+        # Read ALL of terraform's output, then take the first line. Piping into
+        # `head -n 1` makes terraform die with SIGPIPE (exit 141 under pipefail)
+        # when it writes more than one line (e.g. the "out of date" notice).
+        # CHECKPOINT_DISABLE=1 skips the update-check network call.
+        version_output="$(CHECKPOINT_DISABLE=1 "${install_dir}/terraform" version)"
+        actual_first_line="${version_output%%$'\n'*}"
         expected_first_line="Terraform v${TF_VERSION}"
         if [[ "$actual_first_line" != "$expected_first_line" ]]; then
           echo "::error::Installed binary reports '${actual_first_line}', expected '${expected_first_line}'."
