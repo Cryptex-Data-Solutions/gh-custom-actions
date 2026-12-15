@@ -1,0 +1,329 @@
+name: Test notify-slack
+
+# No real Slack: notify-slack/test/listener.py is a local webhook on 127.0.0.1.
+#   POST /ok   -> 200, POST /fail -> 500. Every body is saved to $CAPTURE_DIR/NNN.json.
+# Each case runs the action, then asserts on the captured payloads. The assert
+# step clears the captures so the next case starts empty.
+
+on:
+  pull_request:
+    paths:
+      - 'notify-slack/**'
+      - '.github/workflows/test-notify-slack.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  notify-slack:
+    runs-on: ubuntu-latest
+    env:
+      WEBHOOK_OK: http://127.0.0.1:18080/ok
+      WEBHOOK_FAIL: http://127.0.0.1:18080/fail
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start the fake Slack webhook
+        run: |
+          set -euo pipefail
+          capture_dir="${RUNNER_TEMP}/slack-capture"
+          mkdir -p "$capture_dir"
+          echo "CAPTURE_DIR=${capture_dir}" >> "$GITHUB_ENV"
+          nohup python3 -I "${GITHUB_WORKSPACE}/notify-slack/test/listener.py" "$capture_dir" 18080 \
+            > "${RUNNER_TEMP}/listener.log" 2>&1 &
+          for _ in $(seq 1 20); do
+            if curl -s -o /dev/null -X POST --data '{}' http://127.0.0.1:18080/ok; then
+              break
+            fi
+            sleep 0.5
+          done
+          # The readiness probe above was captured too: clear it.
+          rm -f "$capture_dir"/*
+          echo "listener up"
+
+      # ---- 1. webhook unset: skip, exit 0, nothing sent -------------------
+      - name: Case 1 - SLACK_WEBHOOK_URL unset
+        id: unset
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ''
+        with:
+          status: success
+
+      - name: Case 1 - assert skipped
+        env:
+          OUTCOME: ${{ steps.unset.outcome }}
+        run: |
+          set -euo pipefail
+          [[ "$OUTCOME" == "success" ]] || { echo "::error::expected success, got ${OUTCOME}"; exit 1; }
+          count="$(find "$CAPTURE_DIR" -name '*.json' | wc -l)"
+          [[ "$count" -eq 0 ]] || { echo "::error::expected 0 posts, got ${count}"; exit 1; }
+
+      # ---- 2. default format ----------------------------------------------
+      - name: Case 2 - default format, success
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: success
+
+      - name: Case 2 - assert default payload
+        run: |
+          set -euo pipefail
+          f="$CAPTURE_DIR/001.json"
+          [[ -f "$f" && ! -e "$CAPTURE_DIR/002.json" ]] || { echo "::error::expected exactly 1 post"; ls "$CAPTURE_DIR"; exit 1; }
+          cat "$f"; echo
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          jq -e --arg run_url "$run_url" --arg wf "$GITHUB_WORKFLOW" --arg repo "$GITHUB_REPOSITORY" '
+            (.attachments | length) == 1
+            and .attachments[0].color == "good"
+            and .attachments[0].pretext == "New Github Action Run"
+            and .attachments[0].fallback == "New Github Action Run"
+            and .attachments[0].mrkdwn_in == ["text"]
+            and (.attachments[0].text | startswith(":heavy_check_mark: *" + $wf + "* passed in <"))
+            and (.attachments[0].text | contains("|" + $repo + "@refs/"))
+            and .attachments[0].footer == "<" + $run_url + "|View Run>"
+          ' "$f"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 3. failure colour/wording, and notify_when filtering -----------
+      - name: Case 3 - failure status
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: failure
+
+      - name: Case 3b - success not in notify_when
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: success
+          notify_when: failure
+
+      - name: Case 3 - assert exactly one failure post
+        run: |
+          set -euo pipefail
+          [[ -f "$CAPTURE_DIR/001.json" && ! -e "$CAPTURE_DIR/002.json" ]] || { echo "::error::expected exactly 1 post"; ls "$CAPTURE_DIR"; exit 1; }
+          jq -e '.attachments[0].color == "danger" and (.attachments[0].text | startswith(":x: ")) and (.attachments[0].text | contains(" failed in "))' "$CAPTURE_DIR/001.json"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 4. placeholders, mentions, safe escaping -----------------------
+      - name: Case 4 - custom format, mentions, awkward characters
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: failure
+          notification_title: 'Title "quoted" \ back'
+          message_format: '{emoji} {status_message} actor={actor} pr={pr} sha={commit_sha} {unknown} $(echo injected)'
+          footer: 'foot {run_url}'
+          icon_failure: ':boom:'
+          mention_users: ' U1, U2 ,'
+          mention_groups: '!channel,G9'
+          mention_groups_when: success
+
+      - name: Case 4 - assert
+        env:
+          EXPECTED_PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          f="$CAPTURE_DIR/001.json"
+          cat "$f"; echo
+          jq -e --arg actor "$GITHUB_ACTOR" --arg pr "$EXPECTED_PR" --arg sha "${GITHUB_SHA:0:7}" '
+            .attachments[0].pretext == "Title \"quoted\" \\ back"
+            and .attachments[0].text == (":boom: failed actor=" + $actor + " pr=" + $pr + " sha=" + $sha + " {unknown} $(echo injected)\n<@U1> <@U2>")
+          ' "$f"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 4b. group mentions: !channel and a subteam id ------------------
+      - name: Case 4b - mention_groups on failure
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: failure
+          mention_groups: '!channel,G9'
+          mention_groups_when: success,failure
+
+      - name: Case 4b - assert
+        run: |
+          set -euo pipefail
+          f="$CAPTURE_DIR/001.json"
+          cat "$f"; echo
+          jq -e '(.attachments[0].text | endswith("\n<!channel> <!subteam^G9>"))' "$f"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 4c. status is trimmed (upstream getInput trims) ------------------
+      - name: Case 4c - status with surrounding whitespace
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: "  failure\n"
+
+      - name: Case 4c - assert still notified as a failure
+        run: |
+          set -euo pipefail
+          f="$CAPTURE_DIR/001.json"
+          cat "$f"; echo
+          jq -e '.attachments[0].color == "danger" and (.attachments[0].text | contains(" failed in "))' "$f"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 4d. {commit_title}: first line of head_commit.message only -------
+      # The runner ignores a step-level GITHUB_EVENT_PATH, so the action has a test-only
+      # NOTIFY_SLACK_EVENT_PATH override; point it at a push fixture.
+      - name: Case 4d - commit_title from a push event fixture
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+          NOTIFY_SLACK_EVENT_PATH: ${{ github.workspace }}/notify-slack/test/push-event.json
+        with:
+          status: success
+          message_format: 'title=[{commit_title}] pr=[{pr}]'
+
+      - name: Case 4d - assert only the first line appears
+        run: |
+          set -euo pipefail
+          f="$CAPTURE_DIR/001.json"
+          cat "$f"; echo
+          jq -e '.attachments[0].text == "title=[feat: first line of the head commit] pr=[]"' "$f"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 4e. empty message and no mentions: nothing is posted -------------
+      - name: Case 4e - empty text
+        id: empty
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: success
+          # {commit_title} renders empty on pull_request events (no head_commit in the event).
+          text: '{commit_title}'
+
+      - name: Case 4e - empty message_format, title and footer
+        id: empty_format
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: success
+          message_format: '{commit_title}'
+          notification_title: '{commit_title}'
+          footer: '{commit_title}'
+
+      - name: Case 4e - assert nothing posted
+        env:
+          OUTCOME: ${{ steps.empty.outcome }}
+          OUTCOME_FORMAT: ${{ steps.empty_format.outcome }}
+        run: |
+          set -euo pipefail
+          [[ "$OUTCOME" == "success" && "$OUTCOME_FORMAT" == "success" ]] || { echo "::error::expected success, got ${OUTCOME}/${OUTCOME_FORMAT}"; exit 1; }
+          count="$(find "$CAPTURE_DIR" -name '*.json' | wc -l)"
+          [[ "$count" -eq 0 ]] || { echo "::error::expected 0 posts, got ${count}"; exit 1; }
+
+      # ---- 5. text replaces everything; mentions still apply --------------
+      - name: Case 5 - text
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: success
+          text: |-
+            deployed {repo} #{pr}
+            second line
+          notification_title: ignored title
+          message_format: ignored format
+          footer: ignored footer
+          mention_users: U1
+          mention_groups: G1
+
+      - name: Case 5 - assert
+        env:
+          EXPECTED_PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          f="$CAPTURE_DIR/001.json"
+          cat "$f"; echo
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg pr "$EXPECTED_PR" '
+            . == {text: ("deployed " + $repo + " #" + $pr + "\nsecond line\n<@U1>\n<!subteam^G1>")}
+          ' "$f"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 6. key_steps ----------------------------------------------------
+      - name: Case 6 - key_steps names the first failed step
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: failure
+          key_steps: '[{"name":"Configure AWS","outcome":"success"},{"name":"Terraform Apply","outcome":"failure"},{"name":"Later","outcome":"cancelled"}]'
+
+      - name: Case 6b - key_steps ignored on success
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: success
+          key_steps: '[{"name":"Terraform Apply","outcome":"failure"}]'
+
+      - name: Case 6c - invalid key_steps does not block the post
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_OK }}
+        with:
+          status: failure
+          key_steps: 'not json'
+
+      - name: Case 6 - assert
+        run: |
+          set -euo pipefail
+          for n in 001 002 003; do cat "$CAPTURE_DIR/$n.json"; echo; done
+          [[ ! -e "$CAPTURE_DIR/004.json" ]] || { echo "::error::expected 3 posts"; exit 1; }
+          jq -e '.attachments[0].text | contains(" failed at Terraform Apply in ")' "$CAPTURE_DIR/001.json"
+          jq -e '.attachments[0].text | (contains(" passed in ") and (contains(" at ") | not))' "$CAPTURE_DIR/002.json"
+          jq -e '.attachments[0].text | (contains(" failed in ") and (contains(" at ") | not))' "$CAPTURE_DIR/003.json"
+          rm -f "$CAPTURE_DIR"/*
+
+      # ---- 7. Slack failure: warning by default, error with fail_on_error --
+      - name: Case 7 - Slack returns 500 (default)
+        id: fail_default
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_FAIL }}
+        with:
+          status: success
+
+      - name: Case 7b - Slack unreachable (default)
+        id: unreachable
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: http://127.0.0.1:1/nothing-listens-here
+        with:
+          status: success
+
+      - name: Case 7c - Slack returns 500 with fail_on_error
+        id: fail_strict
+        continue-on-error: true
+        uses: ./notify-slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ env.WEBHOOK_FAIL }}
+        with:
+          status: success
+          fail_on_error: 'true'
+
+      - name: Case 7 - assert
+        env:
+          DEFAULT_OUTCOME: ${{ steps.fail_default.outcome }}
+          UNREACHABLE_OUTCOME: ${{ steps.unreachable.outcome }}
+          STRICT_OUTCOME: ${{ steps.fail_strict.outcome }}
+        run: |
+          set -euo pipefail
+          echo "default=${DEFAULT_OUTCOME} unreachable=${UNREACHABLE_OUTCOME} strict=${STRICT_OUTCOME}"
+          [[ "$DEFAULT_OUTCOME" == "success" ]] || { echo "::error::500 should only warn by default"; exit 1; }
+          [[ "$UNREACHABLE_OUTCOME" == "success" ]] || { echo "::error::unreachable webhook should only warn by default"; exit 1; }
+          [[ "$STRICT_OUTCOME" == "failure" ]] || { echo "::error::fail_on_error=true should fail the step"; exit 1; }
+          # The two 500 cases reached the listener (7 and 7c).
+          [[ -f "$CAPTURE_DIR/001.json" && -f "$CAPTURE_DIR/002.json" && ! -e "$CAPTURE_DIR/003.json" ]] \
+            || { echo "::error::expected 2 posts to the failing endpoint"; ls "$CAPTURE_DIR"; exit 1; }
